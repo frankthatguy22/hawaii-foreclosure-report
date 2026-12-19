@@ -1,0 +1,26 @@
+name: Weekly foreclosure report
+
+on:
+  schedule:
+    - cron: "12 19 * * 1"   # Mondays 9:12 AM Hawaii time (19:12 UTC)
+  workflow_dispatch:         # lets you run it manually from the Actions tab
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python hi_foreclosure_scraper.py
+        env:
+          CITIES: ${{ vars.CITIES }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          REPORT_TO: ${{ secrets.REPORT_TO }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foreclosure-report
+          path: output/
