@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "12 19 * * 1"   # Mondays 9:12 AM Hawaii time (19:12 UTC)
   workflow_dispatch:         # lets you run it manually from the Actions tab
+    inputs:
+      debug:
+        description: Print raw notice text to the log
+        required: false
+        default: ""
 
 jobs:
   report:
@@ -17,6 +22,7 @@ jobs:
       - run: python hi_foreclosure_scraper.py
         env:
           CITIES: ${{ vars.CITIES }}
+          DEBUG: ${{ inputs.debug }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           REPORT_TO: ${{ secrets.REPORT_TO }}

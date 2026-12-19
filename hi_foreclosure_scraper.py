@@ -77,34 +77,48 @@ def search(pattern, text, group=1, flags=re.I):
 
 def parse_notice(n):
     soup = get(n["url"])
+    title = soup.find("h1")
+    n = {**n, "title": title.get_text(" ", strip=True) if title else ""}
     body = soup.select_one("article, .entry-content, .post, main") or soup
     text = re.sub(r"\s+", " ", body.get_text(" ", strip=True))
 
-    address = search(r"(\d[\d-]*[A-Z]?\s+[A-Z][\w.' ]{2,40}?(?:Street|St\.?|Avenue|Ave\.?|Blvd\.?|"
-                     r"Boulevard|Road|Rd\.?|Drive|Dr\.?|Place|Pl\.?|Loop|Way|Lane|Ln\.?|Hwy\.?)"
-                     r"[^.]{0,40}?,\s*[A-Za-z' ]+,\s*(?:HI|Hawaii)\s*\d{4,5})", text)
+    # Split off the commissioner block so its office address isn't mistaken for the property
+    cm = re.search(r"([A-Z][A-Za-z.]+(?:\s+[A-Z][A-Za-z.]*){1,4}),?\s+Commissioner|Commissioner\W{0,5}([A-Z][A-Za-z.]+(?:\s+[A-Z][A-Za-z.]*){1,4})", text)
+    comm_name = (cm.group(1) or cm.group(2)).strip().title() if cm else ""
+    comm_start = text.find("Commissioner")
+    comm_block = text[max(0, comm_start - 150): comm_start + 500] if comm_start >= 0 else ""
+    prop_text = text[:comm_start] if comm_start > 200 else text
+
+    addr_re = (r"(\d[\d-]*[A-Z]?\s+(?:[NSEW]\.?\s+)?[A-Z][\w.' ]{2,40}?(?:Street|St\.?|Avenue|Ave\.?|Blvd\.?|"
+               r"Boulevard|Road|Rd\.?|Drive|Dr\.?|Place|Pl\.?|Loop|Way|Lane|Ln\.?|Hwy\.?|Highway)"
+               r"[^.;]{0,40}?,\s*[A-Za-z' ]+,\s*(?:HI|Hawaii)\s*\d{4,5})")
+    candidates = [a for a in re.findall(addr_re, prop_text) if "Punchbowl" not in a]
+    if not candidates:
+        candidates = [a for a in re.findall(addr_re, text) if "Punchbowl" not in a and a not in comm_block]
+    address = candidates[0].strip() if candidates else ""
+    if not address:  # fall back to the listing title, which starts with the address
+        address = re.sub(r"^\(\d+\.\)\s*NOTICE OF[^,]*?SALE\W*", "", n.get("title", ""), flags=re.I)[:120]
     city = next((c for c in OAHU_CITIES if re.search(rf"\b{c}\b", address, re.I)), "")
     if not city:
-        city = search(r",\s*([A-Za-z' ]+),\s*(?:HI|Hawaii)\b", address) or "Unknown"
+        city = next((c for c in OAHU_CITIES if re.search(rf"\b{c}\b", prop_text, re.I)), "Unknown")
 
-    # Commissioner block: text after the word "Commissioner"
-    comm_block = ""
-    m = re.search(r"Commissioner[^A-Za-z]{0,5}(.{0,400})", text, re.I)
-    if m:
-        comm_block = m.group(1)
-    comm_name = search(r"^[:,\s]*([A-Z][A-Za-z.]+(?:\s+[A-Z][A-Za-z.]*){1,4})", comm_block, flags=0)
-    phones = list(dict.fromkeys(re.findall(PHONE_RE, comm_block or text)))
+    phones = list(dict.fromkeys(re.findall(PHONE_RE, comm_block)))
     emails = list(dict.fromkeys(re.findall(EMAIL_RE, comm_block or text)))
+
+    # Auction date: dates followed closely by "noon"/"12:00"; take the latest (open houses come earlier)
+    dates = re.findall(rf"((?:{MONTHS})\s+\d{{1,2}},\s+\d{{4}})(?=[^.]{{0,40}}?(?:noon|12:00))", text, re.I)
+    if not dates:
+        dates = re.findall(rf"(?:auction|sale)[^.]{{0,80}}?((?:{MONTHS})\s+\d{{1,2}},\s+\d{{4}})", text, re.I)
+    auction = max(dates, key=to_date) if dates else ""
 
     bb = re.search(r"(\d+)\s*(?:bedroom|bdrm|bd|br)s?\W+(?:and\s*)?(\d+(?:\.\d)?)\s*(?:bath|ba)", text, re.I)
     pvd = re.search(r"([A-Z][^.;]{3,150}?),?\s+(?:Plaintiff,?\s+)?vs?\.\s+([^;]{3,150}?),?\s+(?:et al|Defendant)", text)
 
-    return {
+    rec = {
         **n,
         "city": city.title(),
         "address": address,
-        "auction_date": search(rf"((?:{MONTHS})\s+\d{{1,2}},\s+\d{{4}})[^.]{{0,40}}?(?:noon|a\.m|p\.m)", text)
-                        or search(rf"(?:auction|sale)[^.]{{0,80}}?((?:{MONTHS})\s+\d{{1,2}},\s+\d{{4}})", text),
+        "auction_date": auction,
         "beds": bb.group(1) if bb else "",
         "baths": bb.group(2) if bb else "",
         "plaintiff": pvd.group(1).strip() if pvd else "",
@@ -115,6 +129,9 @@ def parse_notice(n):
         "postponed": "yes" if re.search(r"postpone", text, re.I) else "",
         "zillow": zillow_link(address),
     }
+    if os.getenv("DEBUG"):
+        print("----", n["url"], "\n", text[:2500])
+    return rec
 
 
 def zillow_link(address):
