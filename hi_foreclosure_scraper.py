@@ -82,23 +82,35 @@ def parse_notice(n):
     body = soup.select_one("article, .entry-content, .post, main") or soup
     text = re.sub(r"\s+", " ", body.get_text(" ", strip=True))
 
-    # Split off the commissioner block so its office address isn't mistaken for the property
-    cm = re.search(r"([A-Z][A-Za-z.]+(?:\s+[A-Z][A-Za-z.]*){1,4}),?\s+Commissioner|Commissioner\W{0,5}([A-Z][A-Za-z.]+(?:\s+[A-Z][A-Za-z.]*){1,4})", text)
-    comm_name = (cm.group(1) or cm.group(2)).strip().title() if cm else ""
-    comm_start = text.find("Commissioner")
-    comm_block = text[max(0, comm_start - 150): comm_start + 500] if comm_start >= 0 else ""
-    prop_text = text[:comm_start] if comm_start > 200 else text
+    # Commissioner: use the LAST mention (the contact line at the end of the notice)
+    ci = text.rfind("Commissioner")
+    comm_block = text[max(0, ci - 120): ci + 400] if ci >= 0 else ""
+    near = text[max(0, ci - 80): ci + 80] if ci >= 0 else ""
+    NAME = r"([A-Z][A-Za-z.'-]*\.?(?:\s+[A-Z][A-Za-z.'-]*\.?){1,4})"
+    m = re.search(NAME + r",?\s+Commissioner", near) or re.search(r"Commissioner\W{1,5}" + NAME, near)
+    comm_name = m.group(1).strip() if m else ""
+    comm_name = re.sub(r"^(?:Contact|For Information Contact|Information|Please Contact)\s+", "", comm_name, flags=re.I)
+    if comm_name.isupper():
+        comm_name = comm_name.title()
+    first_ci = text.find("Commissioner")
+    prop_text = text[:first_ci] if first_ci > 200 else text
 
-    addr_re = (r"(\d[\d-]*[A-Z]?\s+(?:[NSEW]\.?\s+)?[A-Z][\w.' ]{2,40}?(?:Street|St\.?|Avenue|Ave\.?|Blvd\.?|"
-               r"Boulevard|Road|Rd\.?|Drive|Dr\.?|Place|Pl\.?|Loop|Way|Lane|Ln\.?|Hwy\.?|Highway)"
-               r"[^.;]{0,40}?,\s*[A-Za-z' ]+,\s*(?:HI|Hawaii)\s*\d{4,5})")
-    candidates = [a for a in re.findall(addr_re, prop_text) if "Punchbowl" not in a]
-    if not candidates:
-        candidates = [a for a in re.findall(addr_re, text) if "Punchbowl" not in a and a not in comm_block]
-    address = candidates[0].strip() if candidates else ""
-    if not address:  # fall back to the listing title, which starts with the address
-        address = re.sub(r"^\(\d+\.\)\s*NOTICE OF[^,]*?SALE\W*", "", n.get("title", ""), flags=re.I)[:120]
-    city = next((c for c in OAHU_CITIES if re.search(rf"\b{c}\b", address, re.I)), "")
+    # Property address: find "City, HI 96xxx" and walk back to the street number
+    cities = "|".join(OAHU_CITIES + [r"Hon\."])
+    street = (r"\d[\d-]*[A-Z]?(?:-[A-Z])?\s+(?:[NSEW]\.\s+)?[A-Z][\w'.]*(?:\s+[A-Z][\w'.]*){0,3}?\s+"
+              r"(?:Street|St|Avenue|Ave|Blvd|Boulevard|Road|Rd|Drive|Dr|Place|Pl|Loop|Way|Lane|Ln|Hwy|Highway)\b")
+    address, city = "", ""
+    for cm in re.finditer(rf"\b({cities})\s*,?\s*(?:HI|Hawaii)\.?,?\s*(\d{{4,5}})", prop_text, re.I):
+        before = prop_text[max(0, cm.start() - 100): cm.start()]
+        sm = list(re.finditer(street, before))
+        if not sm:
+            continue
+        cand = (before[sm[-1].start():].strip(" ,") + ", " + cm.group(0).strip())
+        if "Punchbowl" in cand:
+            continue
+        address = re.sub(r"\s+", " ", cand)
+        city = "Honolulu" if cm.group(1).lower().startswith("hon") else cm.group(1)
+        break
     if not city:
         city = next((c for c in OAHU_CITIES if re.search(rf"\b{c}\b", prop_text, re.I)), "Unknown")
 
