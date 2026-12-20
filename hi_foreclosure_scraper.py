@@ -142,7 +142,7 @@ def parse_notice(n):
         "zillow": zillow_link(address),
     }
     if os.getenv("DEBUG"):
-        print("----", n["url"], "\n", text[:2500])
+        print("----", n["url"], "\n", text[:2500], "\nTAIL:", text[-900:])
     return rec
 
 
