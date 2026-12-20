@@ -83,16 +83,17 @@ def parse_notice(n):
     text = re.sub(r"\s+", " ", body.get_text(" ", strip=True))
 
     # Commissioner: use the LAST mention (the contact line at the end of the notice)
-    ci = text.rfind("Commissioner")
+    hits = [m.start() for m in re.finditer(r"commissioner", text, re.I)]
+    ci = hits[-1] if hits else -1
     comm_block = text[max(0, ci - 120): ci + 400] if ci >= 0 else ""
     near = text[max(0, ci - 80): ci + 80] if ci >= 0 else ""
     NAME = r"([A-Z][A-Za-z.'-]*\.?(?:\s+[A-Z][A-Za-z.'-]*\.?){1,4})"
-    m = re.search(NAME + r",?\s+Commissioner", near) or re.search(r"Commissioner\W{1,5}" + NAME, near)
+    m = re.search(r"(?i:commissioner)\W{1,5}" + NAME, near) or re.search(NAME + r",?\s+(?i:commissioner)", near)
     comm_name = m.group(1).strip() if m else ""
     comm_name = re.sub(r"^(?:Contact|For Information Contact|Information|Please Contact)\s+", "", comm_name, flags=re.I)
     if comm_name.isupper():
         comm_name = comm_name.title()
-    first_ci = text.find("Commissioner")
+    first_ci = hits[0] if hits else -1
     prop_text = text[:first_ci] if first_ci > 200 else text
 
     # Property address: find "City, HI 96xxx" and walk back to the street number
@@ -115,7 +116,7 @@ def parse_notice(n):
         city = next((c for c in OAHU_CITIES if re.search(rf"\b{c}\b", prop_text, re.I)), "Unknown")
 
     phones = list(dict.fromkeys(re.findall(PHONE_RE, comm_block)))
-    emails = list(dict.fromkeys(re.findall(EMAIL_RE, comm_block or text)))
+    emails = list(dict.fromkeys(e.rstrip(".") for e in re.findall(EMAIL_RE, comm_block or text)))
 
     # Auction date: dates followed closely by "noon"/"12:00"; take the latest (open houses come earlier)
     dates = re.findall(rf"((?:{MONTHS})\s+\d{{1,2}},\s+\d{{4}})(?=[^.]{{0,40}}?(?:noon|12:00))", text, re.I)
@@ -142,7 +143,7 @@ def parse_notice(n):
         "zillow": zillow_link(address),
     }
     if os.getenv("DEBUG"):
-        print("----", n["url"], "\n", text[:2500], "\nTAIL:", text[-900:])
+        print("----", n["url"], "\n", text[:2500])
     return rec
 
 
